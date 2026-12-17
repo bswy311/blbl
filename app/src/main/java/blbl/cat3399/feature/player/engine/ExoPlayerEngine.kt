@@ -409,6 +409,7 @@ internal class ExoPlayerEngine(
         kind: DebugStreamKind,
         urlCandidates: List<String>? = null,
         mediaRequestProfile: VideoMediaRequestProfile = VideoMediaRequestProfile.WEB,
+        requiredBytesPerSecond: Long = 0L,
     ): DataSource.Factory {
         val listener =
             object : TransferListener {
@@ -442,8 +443,19 @@ internal class ExoPlayerEngine(
                 .distinct()
                 .map { Uri.parse(it) }
         if (uris.size <= 1) return upstream
-        return CdnFailoverDataSourceFactory(upstreamFactory = upstream, state = CdnFailoverState(kind = kind, candidates = uris))
+        return CdnFailoverDataSourceFactory(
+            upstreamFactory = upstream,
+            state =
+                CdnFailoverState(
+                    kind = kind,
+                    candidates = uris,
+                    requiredBytesPerSecond = requiredBytesPerSecond,
+                ),
+        )
     }
+
+    private fun requiredBytesPerSecond(bandwidthBitsPerSecond: Long?): Long =
+        bandwidthBitsPerSecond?.takeIf { it > 0L }?.let { it / 8L } ?: 0L
 
     private fun buildMerged(
         videoFactory: DataSource.Factory,
@@ -494,6 +506,7 @@ internal class ExoPlayerEngine(
                     kind = DebugStreamKind.VIDEO,
                     urlCandidates = video.videoUrlCandidates,
                     mediaRequestProfile = video.videoMediaRequestProfile,
+                    requiredBytesPerSecond = requiredBytesPerSecond(video.videoTrackInfo.bandwidth),
                 )
         }
         routeFactories[dash.audioUrl] =
@@ -501,6 +514,7 @@ internal class ExoPlayerEngine(
                 kind = DebugStreamKind.AUDIO,
                 urlCandidates = dash.audioUrlCandidates,
                 mediaRequestProfile = dash.audioMediaRequestProfile,
+                requiredBytesPerSecond = requiredBytesPerSecond(dash.audioTrackInfo.bandwidth),
             )
 
         val routedHttpFactory =
@@ -624,12 +638,14 @@ internal class ExoPlayerEngine(
                         DebugStreamKind.VIDEO,
                         urlCandidates = playable.videoUrlCandidates,
                         mediaRequestProfile = playable.videoMediaRequestProfile,
+                        requiredBytesPerSecond = requiredBytesPerSecond(playable.videoTrackInfo.bandwidth),
                     )
                 val audioFactory =
                     createCdnFactory(
                         DebugStreamKind.AUDIO,
                         urlCandidates = playable.audioUrlCandidates,
                         mediaRequestProfile = playable.audioMediaRequestProfile,
+                        requiredBytesPerSecond = requiredBytesPerSecond(playable.audioTrackInfo.bandwidth),
                     )
                 setMediaSource(
                     mediaSource = buildMerged(videoFactory, audioFactory, playable.videoUrl, playable.audioUrl, subtitle),

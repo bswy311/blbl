@@ -978,6 +978,12 @@ class PlayerActivity : BaseActivity() {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    val bufferingEnded =
+                        debug.lastPlaybackState == Player.STATE_BUFFERING && playbackState != Player.STATE_BUFFERING
+                    val bufferingEndDurationMs =
+                        if (bufferingEnded) bufferingOverlayController.bufferingDurationMs() else 0L
+                    val bufferingEndSpeedBytesPerSecond =
+                        if (bufferingEnded) bufferingOverlayController.currentSpeedBytesPerSecond() else null
                     updateProgressUi()
                     val state =
                         when (playbackState) {
@@ -988,10 +994,11 @@ class PlayerActivity : BaseActivity() {
                             else -> playbackState.toString()
                         }
                     trace?.log("player:state", "state=$state pos=${engine.currentPosition}ms buf=${engine.bufferedPosition}ms rebuf=${debug.rebufferCount} cdn=${debug.videoTransferHost.orEmpty()}/${debug.audioTransferHost.orEmpty()}")
-                    if (debug.lastPlaybackState == Player.STATE_BUFFERING && playbackState != Player.STATE_BUFFERING) {
-                        val durMs = bufferingOverlayController.bufferingDurationMs()
-                        val spd = bufferingOverlayController.currentSpeedBytesPerSecond()
-                        trace?.log("player:bufferingEnd", "state=$state dur=${durMs}ms spd=${spd ?: "-"}")
+                    if (bufferingEnded) {
+                        trace?.log(
+                            "player:bufferingEnd",
+                            "state=$state dur=${bufferingEndDurationMs}ms spd=${bufferingEndSpeedBytesPerSecond ?: "-"}",
+                        )
                     }
                     if (playbackState == Player.STATE_BUFFERING && debug.lastPlaybackState != Player.STATE_BUFFERING && engine.playWhenReady) {
                         debug.rebufferCount++
@@ -2795,31 +2802,16 @@ class PlayerActivity : BaseActivity() {
     private fun effectiveTargetAudioIdForLog(): Int = session.targetAudioId.takeIf { it > 0 } ?: session.preferAudioId
 
     private fun selectCdnUrls(urls: List<String>, preference: String): List<String> {
-        val candidates = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (candidates.isEmpty()) return emptyList()
-
-        fun hostOf(url: String): String =
-            runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("").lowercase(Locale.US)
-
-        fun isMcdn(url: String): Boolean {
-            val host = hostOf(url)
-            return host.contains("mcdn") && host.contains("bilivideo")
+        val normalized = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (normalized.isEmpty()) return emptyList()
+        val ordered = CdnCandidateOrder.order(normalized, preference)
+        if (ordered != normalized) {
+            AppLog.i(
+                "Player",
+                "cdnOrder preference=$preference hosts=${ordered.joinToString(",") { CdnCandidateOrder.hostOf(it) }}",
+            )
         }
-
-        fun isBilivideo(url: String): Boolean {
-            val host = hostOf(url)
-            return host.contains("bilivideo") && !isMcdn(url)
-        }
-
-        val preferred =
-            when (preference) {
-                AppPrefs.PLAYER_CDN_MCDN -> candidates.filter(::isMcdn)
-                AppPrefs.PLAYER_CDN_BILIVIDEO -> candidates.filter(::isBilivideo)
-                else -> emptyList()
-            }
-        if (preferred.isEmpty()) return candidates
-        val rest = candidates.filterNot { preferred.contains(it) }
-        return preferred + rest
+        return ordered
     }
 
     private fun dashTrackInfoOf(info: VideoTrackInfo): DashTrackInfo =
