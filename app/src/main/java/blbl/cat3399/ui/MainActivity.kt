@@ -990,6 +990,8 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
                     if (!ApkUpdater.isRemoteNewer(update.versionName, BuildConfig.VERSION_NAME)) return@launch
                     if (BiliClient.prefs.autoUpdateIgnoredVersionName == update.versionName) return@launch
                     pendingAutoUpdate = update
+                    val background = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    AppLog.i("Update", "auto update found version=${update.versionName} background=$background")
                     showAutoUpdatePromptIfReady()
                 } catch (e: CancellationException) {
                     throw e
@@ -1000,6 +1002,14 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
     }
 
     private fun showAutoUpdatePromptIfReady() {
+        if (isFinishing || isDestroyed) return
+        // The check coroutine keeps running while MainActivity is stopped behind the player. A modal
+        // created on a stopped activity never gets focus (DecorView is INVISIBLE, so PopupHost's
+        // focus restore fails) and its back callback ends up behind the lifecycle-bound activity
+        // back callback, which is re-added on ON_START. Wait until we are in the foreground and let
+        // onResume() show it. Lifecycle only reaches RESUMED after onResume returns
+        // (onActivityPostResumed), so STARTED is the state to guard on here.
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         if (!BiliClient.prefs.autoUpdateCheckEnabled) return
         if (!BiliClient.prefs.disclaimerAccepted) return
         if (disclaimerPopup?.isShowing == true) return
@@ -1012,6 +1022,7 @@ class MainActivity : BaseActivity(), SidebarFocusHost {
         if (BiliClient.prefs.autoUpdateIgnoredVersionName == update.versionName) return
         if (autoUpdatePromptShownVersion == update.versionName) return
         autoUpdatePromptShownVersion = update.versionName
+        AppLog.i("Update", "auto update prompt shown version=${update.versionName}")
 
         autoUpdatePromptPopup =
             ApkUpdateFlow.showUpdatePrompt(
